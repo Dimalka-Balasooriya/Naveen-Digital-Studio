@@ -11,7 +11,7 @@ const employeeSchema = z.object({
   email: z.string().email(),
   phone: z.string().optional().nullable(),
   address: z.string().optional().nullable(),
-  role: z.enum(['OWNER', 'CO_ADMIN', 'PRODUCTION_EMPLOYEE', 'DESIGN_TEAM', 'CALLING_AGENT', 'admin', 'production', 'design']),
+  role: z.enum(['OWNER', 'CO_ADMIN', 'PRODUCTION_EMPLOYEE', 'DESIGN_TEAM', 'CALLING_AGENT', 'SAVE_AGENT', 'admin', 'production', 'design']),
   password: z.string().min(6).optional(),
   is_active: z.boolean().optional()
 });
@@ -69,7 +69,7 @@ router.get('/', authenticate, requireAdminOrCoAdmin, async (req, res, next) => {
        JOIN roles r ON r.id = e.role_id
        LEFT JOIN orders o ON o.assigned_employee_id = e.id
        LEFT JOIN order_statuses s ON s.id = o.status_id
-       WHERE r.name <> 'OWNER' AND e.deleted_at IS NULL
+       WHERE r.name <> 'OWNER' AND e.deleted_at IS NULL ${req.user.role === 'OWNER' ? '' : "AND r.name <> 'SAVE_AGENT'"}
        GROUP BY e.id, r.name
        ORDER BY e.name`
     );
@@ -87,13 +87,15 @@ router.post('/', authenticate, requireAdminOrCoAdmin, async (req, res, next) => 
       return res.status(403).json({ message: 'The owner account is managed separately.' });
     }
     const selectedRole = normalizeEmployeeRoleInput(body.role);
+    if (selectedRole === 'SAVE_AGENT' && req.user.role !== 'OWNER') return res.status(403).json({ message: 'Only the main admin can manage Save Agents.' });
     const roles = await query('SELECT id FROM roles WHERE name = :role', { role: selectedRole });
     if (!roles.length) return res.status(400).json({ message: 'Selected role is not available in the database.' });
     const password_hash = await bcrypt.hash(body.password, 10);
     const existingEmail = await query(
-      'SELECT id, deleted_at FROM employees WHERE email = :email LIMIT 1',
+      'SELECT e.id,e.deleted_at,r.name AS role FROM employees e JOIN roles r ON r.id=e.role_id WHERE e.email = :email LIMIT 1',
       { email: body.email }
     );
+    if (existingEmail[0]?.role === 'SAVE_AGENT' && req.user.role !== 'OWNER') return res.status(403).json({ message: 'Only the main admin can manage Save Agents.' });
     if (existingEmail.length && !existingEmail[0].deleted_at) {
       return res.status(409).json({ message: 'This email already exists. Use another email address.' });
     }
@@ -164,6 +166,7 @@ router.put('/:id', authenticate, requireAdminOrCoAdmin, async (req, res, next) =
     if (!target.length) return res.status(404).json({ message: 'Employee not found.' });
     const targetRole = String(target[0].role).toUpperCase();
     if (target[0].deleted_at) return res.status(404).json({ message: 'Employee not found.' });
+    if (targetRole === 'SAVE_AGENT' && req.user.role !== 'OWNER') return res.status(403).json({ message: 'Only the main admin can manage Save Agents.' });
     if (targetRole === 'OWNER') {
       return res.status(403).json({ message: 'The owner account cannot be managed from Employees.' });
     }
@@ -176,6 +179,7 @@ router.put('/:id', authenticate, requireAdminOrCoAdmin, async (req, res, next) =
 
     if (body.role) {
       const selectedRole = normalizeEmployeeRoleInput(body.role);
+      if (selectedRole === 'SAVE_AGENT' && req.user.role !== 'OWNER') return res.status(403).json({ message: 'Only the main admin can manage Save Agents.' });
       const roles = await query('SELECT id FROM roles WHERE name = :role', { role: selectedRole });
       if (!roles.length) return res.status(400).json({ message: 'Selected role is not available in the database.' });
       updates.role_id = roles[0].id;
@@ -217,6 +221,7 @@ router.patch('/:id/status', authenticate, requireAdminOrCoAdmin, async (req, res
     if (!target.length || target[0].deleted_at) return res.status(404).json({ message: 'Employee not found.' });
 
     const targetRole = String(target[0].role || '').toUpperCase();
+    if (targetRole === 'SAVE_AGENT' && req.user.role !== 'OWNER') return res.status(403).json({ message: 'Only the main admin can manage Save Agents.' });
     if (targetRole === 'OWNER') {
       return res.status(403).json({ message: 'The owner account cannot be deactivated.' });
     }
@@ -245,6 +250,7 @@ router.delete('/:id', authenticate, requireAdminOrCoAdmin, async (req, res, next
     if (!target.length || target[0].deleted_at) return res.status(404).json({ message: 'Employee not found.' });
 
     const targetRole = String(target[0]?.role || '').toUpperCase();
+    if (targetRole === 'SAVE_AGENT' && req.user.role !== 'OWNER') return res.status(403).json({ message: 'Only the main admin can manage Save Agents.' });
     if (targetRole === 'OWNER') {
       return res.status(403).json({ message: 'The owner account cannot be removed.' });
     }

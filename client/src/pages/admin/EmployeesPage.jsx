@@ -1,3 +1,5 @@
+import { useAuth } from '../../context/AuthContext';
+import { isOwner } from '../../utils/roles';
 import { useEffect, useState } from 'react';
 import { Edit3, Plus, RotateCcw, Trash2, UserRoundX } from 'lucide-react';
 import { api } from '../../services/api';
@@ -8,6 +10,7 @@ import PasswordField from '../../components/PasswordField';
 const emptyEmployee = { name: '', email: '', phone: '', address: '', role: 'PRODUCTION_EMPLOYEE', password: '', confirm_password: '', is_active: true };
 
 export default function EmployeesPage() {
+  const {user}=useAuth();
   const [employees, setEmployees] = useState([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState(emptyEmployee);
@@ -173,6 +176,7 @@ export default function EmployeesPage() {
             <option value="PRODUCTION_EMPLOYEE">Production Employee</option>
             <option value="DESIGN_TEAM">Design Team</option>
             <option value="CALLING_AGENT">Calling Agent</option>
+            {isOwner(user?.role) ? <option value="SAVE_AGENT">Save Agent</option> : null}
           </select></Field>
           <Field label={editingEmployee ? 'New password' : 'Password'}>
             <PasswordField autoComplete="new-password" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} required={!editingEmployee} />

@@ -23,5 +23,6 @@ export function isWorkerRole(role) {
 }
 
 export function homePath(role) {
+  if (normalizeRole(role) === 'SAVE_AGENT') return '/save-agent';
   return normalizeRole(role) === 'CALLING_AGENT' ? '/calling' : isAdminRole(role) ? '/admin' : '/production';
 }

@@ -16,7 +16,9 @@
     "start": "node src/server.js",
     "migrate:calling": "node src/scripts/apply-calling-migration.js",
     "test:calling": "node --test test/calling.test.js",
-    "test:calling:integration": "node --test test/calling-release-regression.test.js"
+    "test:calling:integration": "node --test test/calling-release-regression.test.js",
+    "test:save-agent": "node --test test/save-agent.test.js",
+    "test:save-agent:integration": "node --test test/save-agent-integration.test.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

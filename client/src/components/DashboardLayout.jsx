@@ -28,10 +28,11 @@ const productionLinks = [
 
 export default function DashboardLayout() {
   const { user, logout } = useAuth();
+  const isSaveAgent = normalizeRole(user?.role) === 'SAVE_AGENT';
   const isCallingAgent = normalizeRole(user?.role) === 'CALLING_AGENT';
   const isDesigner = normalizeRole(user?.role) === 'DESIGN_TEAM';
   const designerLinks = [productionLinks[0], { to: '/correction', label: 'Correction', icon: Wrench, badge: 'corrections' }, ...productionLinks.slice(1)];
-  const links = isCallingAgent ? [{ to: '/calling', label: 'Calling Agent', icon: ClipboardList }] : isAdminRole(user?.role) ? adminLinks : isDesigner ? designerLinks : productionLinks;
+  const links = isSaveAgent ? [{ to: '/save-agent', label: 'Save Agent', icon: ClipboardList }] : isCallingAgent ? [{ to: '/calling', label: 'Calling Agent', icon: ClipboardList }] : isAdminRole(user?.role) ? adminLinks : isDesigner ? designerLinks : productionLinks;
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [rearrangeReminders, setRearrangeReminders] = useState([]);
   const [unreadMessages, setUnreadMessages] = useState(0);
@@ -55,7 +56,7 @@ export default function DashboardLayout() {
   }, [isDesigner, user?.id]);
 
   useEffect(() => {
-    if (!user || isCallingAgent) return undefined;
+    if (!user || isCallingAgent || isSaveAgent) return undefined;
     let isMounted = true;
 
     async function loadUnreadMessages() {
@@ -168,7 +169,7 @@ export default function DashboardLayout() {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            {!isCallingAgent ? <NavLink
+            {!isCallingAgent && !isSaveAgent ? <NavLink
               to="/messages"
               className="relative flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 text-slate-700 shadow-sm transition hover:bg-teal-50 hover:text-teal-700"
               title="Messages"

@@ -48,6 +48,9 @@ export async function authenticate(req, res, next) {
     if (req.user.role === 'CALLING_AGENT' && !['/api/auth', '/api/calling'].includes(req.baseUrl)) {
       return res.status(403).json({ message: 'Calling agents can only access calling management.' });
     }
+    if (req.user.role === 'SAVE_AGENT' && !['/api/auth', '/api/save-agent'].includes(req.baseUrl)) {
+      return res.status(403).json({ message: 'Save Agents can only access Save billing.' });
+    }
     next();
   } catch (error) {
     return res.status(401).json({ message: 'Invalid or expired token.' });

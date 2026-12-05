@@ -1,3 +1,4 @@
+import SaveAgentDashboard from './pages/save-agent/SaveAgentDashboard';
 import CallingDashboard from './pages/calling/CallingDashboard';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from './context/AuthContext';
@@ -48,6 +49,7 @@ export default function App() {
         <Route path="admin/reports" element={<ProtectedRoute roles={['OWNER', 'CO_ADMIN']}><ReportsPage /></ProtectedRoute>} />
         <Route path="admin/designer-performance" element={<ProtectedRoute roles={['OWNER', 'CO_ADMIN']}><DesignerPerformanceReport /></ProtectedRoute>} />
         <Route path="admin/settings" element={<ProtectedRoute roles={['OWNER', 'CO_ADMIN']}><SettingsPage /></ProtectedRoute>} />
+        <Route path="save-agent" element={<ProtectedRoute roles={['SAVE_AGENT']}><SaveAgentDashboard /></ProtectedRoute>} />
         <Route path="calling" element={<ProtectedRoute roles={['CALLING_AGENT']}><CallingDashboard /></ProtectedRoute>} />
         <Route path="production" element={<ProtectedRoute roles={['PRODUCTION_EMPLOYEE', 'DESIGN_TEAM', 'OWNER', 'CO_ADMIN']}><ProductionDashboard /></ProtectedRoute>} />
         <Route path="correction" element={<ProtectedRoute roles={['DESIGN_TEAM']}><CorrectionPanel /></ProtectedRoute>} />

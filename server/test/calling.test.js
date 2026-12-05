@@ -210,7 +210,7 @@ test('existing employee endpoints let OWNER/CO_ADMIN manage calling accounts but
       if (sql.includes('information_schema.COLUMNS')) return [[{ column_count: 1 }]];
       if (sql.includes('INSERT IGNORE INTO roles')) return [{}];
       if (sql.startsWith('SELECT id FROM roles')) { assert.equal(params.role, 'CALLING_AGENT'); return [[{ id: 5 }]]; }
-      if (sql.startsWith('SELECT id, deleted_at')) return [[]];
+      if (sql.includes('WHERE e.email = :email LIMIT 1')) return [[]];
       if (sql.includes('INSERT INTO employees')) { inserted = params; return [{ insertId: 20 }]; }
       if (sql.includes('UPDATE employees')) { updated = params; return [{}]; }
       if (sql.includes('FROM employees')) return [[{ id: 20, name: 'Test caller', role: 'CALLING_AGENT', deleted_at: null, is_active: 1 }]];
