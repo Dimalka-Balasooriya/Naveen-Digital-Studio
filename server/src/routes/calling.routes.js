@@ -8,12 +8,20 @@ const router = Router();
 const idSchema = z.coerce.number().int().positive();
 router.use(authenticate);
 router.get('/orders', requireRole('CALLING_AGENT'), async (req, res, next) => {
+  let connection;
   try {
     const spec = queueQuery(req.query);
-    const [counts, orders] = await Promise.all([query(spec.countSql, spec.params), query(spec.sql, spec.params)]);
+    connection = await pool.getConnection();
+    await connection.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+    await connection.query('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
+    const [counts] = await connection.execute(spec.countSql, spec.params);
+    const [orders] = await connection.execute(spec.sql, spec.params);
+    await connection.commit();
+    res.setHeader('Cache-Control', 'no-store');
     const total = Number(counts[0].total);
     res.json({ orders, pagination: { page: spec.page, limit: spec.limit, total, totalPages: Math.max(1, Math.ceil(total / spec.limit)) } });
-  } catch (error) { next(error); }
+  } catch (error) { if (connection) await connection.rollback(); next(error); }
+  finally { connection?.release(); }
 });
 router.get('/orders/:id/history', requireRole('CALLING_AGENT', 'OWNER', 'CO_ADMIN'), async (req, res, next) => {
   try {

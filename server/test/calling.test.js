@@ -41,8 +41,8 @@ function fakeDatabase() {
 test('queue uses exact eligible names, deletion guards, bounded pagination and separate status', () => {
   const spec = queueQuery({ page: '2', limit: '25', production_status: 'Correction Send', calling_status: 'Call Back' });
   assert.deepEqual(spec.params, ['Correction Send', 'Call Back']);
-  assert.match(spec.sql, /BINARY s.name IN \('Editing Send','Correction Send'\)/);
-  assert.match(spec.sql, /BINARY s.name = \?/); assert.match(spec.sql, /LIMIT 25 OFFSET 25/);
+  assert.match(spec.sql, /BINARY LOWER\(TRIM\(s.name\)\) IN \('editing send','correction send'\)/);
+  assert.match(spec.sql, /BINARY LOWER\(TRIM\(s.name\)\) = LOWER\(\?\)/); assert.match(spec.sql, /LIMIT 25 OFFSET 25/);
   assert.match(spec.sql, /o.deleted_at IS NULL/); assert.match(spec.sql, /archived_from_active_list/);
   assert.match(spec.sql, /MAX\(h.changed_at\)/); assert.match(spec.sql, /h.to_status_id=o.status_id/);
   assert.match(spec.sql, /eligible_since ASC, o.id ASC/);
@@ -146,7 +146,7 @@ test('history failure rolls back status, version and request, permitting a safe 
 });
 test('updates recheck eligibility and reject archived/deleted/noneligible orders', async () => {
   for (const patch of [{ production_status: 'Editing' }, { production_status: 'Correction' }, { production_status: 'Correction Done' },
-    { production_status: 'Editing Done' }, { production_status: 'editing send' }, { is_deleted: 1 }, { deleted_at: '2026-01-01' }, { archived_from_active_list: 1 }]) {
+    { production_status: 'Editing Done' }, { production_status: 'Editing Sent' }, { is_deleted: 1 }, { deleted_at: '2026-01-01' }, { archived_from_active_list: 1 }]) {
     const db = fakeDatabase(); Object.assign(db.order, patch); await assert.rejects(db.update(input()), /no longer eligible/); assert.equal(db.history.length, 0);
   }
   const db = fakeDatabase(); db.order.production_status = 'Correction Send'; await db.update(input()); assert.equal(db.history.length, 1);
@@ -170,7 +170,7 @@ test('migration reruns safely without backfilling or modifying existing order/st
 test('backend role gates and paginated read routes enforce agent-only queue/update and admin history', async () => {
   const { default: router } = await import('../src/routes/calling.routes.js');
   const { pool } = await import('../src/config/db.js');
-  const original = pool.execute;
+  const original = pool.execute, originalGetConnection = pool.getConnection;
   try {
     const getRoute = (path, method) => router.stack.find(layer => layer.route?.path === path && layer.route.methods[method]).route;
     for (const [path, method, allowed] of [['/orders', 'get', ['CALLING_AGENT']], ['/orders/:id/status', 'patch', ['CALLING_AGENT']],
@@ -189,14 +189,15 @@ test('backend role gates and paginated read routes enforce agent-only queue/upda
       if (sql.includes('order_calling_history h')) return [[{ id: 1, previous_status: 'Not Called', new_status: 'Call Back' }]];
       return [[{ id: 1, calling_status: 'Not Called', calling_version: 0 }]];
     };
+    pool.getConnection = async () => ({ query: async () => {}, execute: (...args) => pool.execute(...args), commit: async () => {}, rollback: async () => {}, release() {} });
     let output;
-    const res = { json(value) { output = value; }, status() { return this; } };
+    const res = { setHeader() {}, json(value) { output = value; }, status() { return this; } };
     await getRoute('/orders', 'get').stack.at(-1).handle({ query: { page: '2' }, user: { role: 'CALLING_AGENT' } }, res, error => { throw error; });
     assert.equal(output.pagination.totalPages, 2); assert.equal(output.pagination.page, 2); assert.equal(output.orders[0].calling_status, 'Not Called');
     await getRoute('/orders/:id/history', 'get').stack.at(-1).handle({ params: { id: '1' }, query: {}, user: { role: 'OWNER' } }, res, error => { throw error; });
     assert.equal(output.history.length, 1); assert.equal(output.pagination.total, 26);
     assert.ok(!queries.find(q => q.sql.includes('SELECT o.id FROM')).sql.includes('BINARY s.name IN'));
-  } finally { pool.execute = original; }
+  } finally { pool.execute = original; pool.getConnection = originalGetConnection; }
 });
 
 test('existing employee endpoints let OWNER/CO_ADMIN manage calling accounts but deny workers', async () => {
@@ -261,4 +262,12 @@ test('authenticated calling agent cannot use broad legacy APIs, but existing rol
     await authenticate({ headers: {}, query: {} }, { status(value) { code = value; return this; }, json() {} }, () => assert.fail('unauthenticated'));
     assert.equal(code, 401);
   } finally { pool.execute = original; if (secret === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = secret; await pool.end(); }
+});
+
+test('case/space variants accepted consistently for calling saves, Sent remains excluded', async () => {
+  for (const name of ['editing send', ' Editing Send ', 'CORRECTION SEND']) {
+    const db = fakeDatabase(); db.order.production_status = name;
+    assert.equal((await db.update(input())).calling_status, 'No Answer');
+  }
+  assert.match(queueQuery({}).sql, /eligible_transition_at DESC/);
 });

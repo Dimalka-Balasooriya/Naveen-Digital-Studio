@@ -3,6 +3,9 @@ import { z } from 'zod';
 
 export const CALLING_STATUSES = ['Not Called', 'No Answer', 'Call Back', 'Confirmed', 'Wrong Number', 'Completed', 'Correction (Call Agent)'];
 export const ELIGIBLE_STATUSES = ['Editing Send', 'Correction Send'];
+// Match production validation without aliasing the distinct Editing Sent status.
+export const canonicalCallingProductionStatus = value => ELIGIBLE_STATUSES.find(name => name.toLowerCase() === String(value || '').trim().toLowerCase()) || null;
+const normalizedStatusSql = 'BINARY LOWER(TRIM(s.name))';
 export const callingUpdateSchema = z.object({
   status: z.enum(CALLING_STATUSES), notes: z.string().trim().max(2000).default(''),
   expected_version: z.number().int().nonnegative(), request_id: z.string().uuid()
@@ -16,13 +19,13 @@ export const listSchema = z.object({
 });
 export function callingError(message, status) { return Object.assign(new Error(message), { status }); }
 export function callingPriority(status) { return status === 'Not Called' ? 0 : status === 'Call Back' ? 1 : status === 'No Answer' ? 2 : 3; }
-export const eligibleWhere = `BINARY s.name IN (${ELIGIBLE_STATUSES.map((status) => `'${status}'`).join(',')})
+export const eligibleWhere = `${normalizedStatusSql} IN ('editing send','correction send')
   AND COALESCE(o.is_deleted, FALSE)=FALSE AND o.deleted_at IS NULL
   AND COALESCE(o.archived_from_active_list, FALSE)=FALSE`;
 export function queueQuery(input) {
   const { page, limit, production_status, calling_status, search } = listSchema.parse(input);
   const filters = [eligibleWhere], params = [];
-  if (production_status) { filters.push('BINARY s.name = ?'); params.push(production_status); }
+  if (production_status) { filters.push(`${normalizedStatusSql} = LOWER(?)`); params.push(production_status); }
   if (calling_status) { filters.push("COALESCE(cs.calling_status, 'Not Called') = ?"); params.push(calling_status); }
   if (search) {
     // Literal substring search: %, _ and quotes are data, never SQL/wildcards.
@@ -36,15 +39,18 @@ export function queueQuery(input) {
     LEFT JOIN order_calling_state cs ON cs.order_id=o.id WHERE ${filters.join(' AND ')}`;
   return { page, limit, params, countSql: `SELECT COUNT(*) AS total ${from}`,
     sql: `SELECT o.id, o.order_number, c.name AS customer_name, c.phone AS customer_phone,
-      o.recipient_contact_number, s.name AS production_status,
+      o.recipient_contact_number, CASE ${normalizedStatusSql} WHEN 'editing send' THEN 'Editing Send' ELSE 'Correction Send' END AS production_status,
       COALESCE(cs.calling_status, 'Not Called') AS calling_status, COALESCE(cs.version, 0) AS calling_version,
+      (SELECT MAX(h.changed_at) FROM order_status_history h
+        WHERE h.order_id=o.id AND h.to_status_id=o.status_id
+          AND (h.from_status_id IS NULL OR h.from_status_id <> h.to_status_id)) AS eligible_transition_at,
       COALESCE((SELECT MAX(h.changed_at) FROM order_status_history h
         WHERE h.order_id=o.id AND h.to_status_id=o.status_id
           AND (h.from_status_id IS NULL OR h.from_status_id <> h.to_status_id)), o.created_at) AS eligible_since
       ${from}
       ORDER BY CASE COALESCE(cs.calling_status, 'Not Called')
         WHEN 'Not Called' THEN 0 WHEN 'Call Back' THEN 1 WHEN 'No Answer' THEN 2 ELSE 3 END,
-        eligible_since ASC, o.id ASC LIMIT ${limit} OFFSET ${(page - 1) * limit}` };
+        eligible_transition_at DESC, eligible_since ASC, o.id ASC LIMIT ${limit} OFFSET ${(page - 1) * limit}` };
 }
 
 export async function updateCalling(connection, { orderId, agentId, body }) {
@@ -58,7 +64,7 @@ export async function updateCalling(connection, { orderId, agentId, body }) {
       WHERE o.id=? FOR UPDATE`, [orderId]);
     if (!orders.length) throw callingError('Order not found.', 404);
     const order = orders[0];
-    if (!ELIGIBLE_STATUSES.includes(order.production_status) || order.is_deleted || order.deleted_at || order.archived_from_active_list) {
+    if (!canonicalCallingProductionStatus(order.production_status) || order.is_deleted || order.deleted_at || order.archived_from_active_list) {
       throw callingError('This order is no longer eligible for calling. Refresh the queue.', 409);
     }
     const [requests] = await connection.execute('SELECT * FROM order_calling_requests WHERE request_id=?', [input.request_id]);

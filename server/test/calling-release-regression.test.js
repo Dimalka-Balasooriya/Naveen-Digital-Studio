@@ -182,6 +182,44 @@ test('Calling release: real MySQL migration, transactions, permissions and order
       assert.equal((await api('/calling/orders/1/history',caller)).status,404);
       assert.equal((await api('/calling/orders/1/history',1)).status,200);
     });
+    await t.test('designer sends appear from current persisted status and leave on ineligible transition',async()=>{
+      const before=(await db.query('SELECT assigned_employee_id,production_progress FROM orders WHERE id=8'))[0][0];
+      for(const [status,name] of [[1,'Editing Send'],[2,'Correction Send']]) {
+        const changed=await api('/orders/8/status',3,'PATCH',{status_id:status,note:'Synthetic live queue transition'});
+        assert.equal(changed.status,200,JSON.stringify(changed.body));
+        const listed=await api('/calling/orders?production_status='+encodeURIComponent(name),caller);
+        assert.equal(listed.status,200);assert.equal(listed.body.orders[0].id,8);assert.equal(listed.body.orders[0].production_status,name);
+        assert.equal((await api('/calling/orders?search=TEST-8&limit=1',caller)).body.pagination.total,1);
+      }
+      const first=body('Call Back');assert.equal((await api('/calling/orders/8/status',caller,'PATCH',first)).status,200);
+      assert.equal((await api('/calling/orders/8/status',caller,'PATCH',first)).body.replayed,true);
+      assert.equal((await api('/calling/orders/8/status',caller,'PATCH',body('No Answer',1))).status,200);
+      assert.equal((await api('/calling/orders?search=TEST-8&calling_status=No%20Answer',caller)).body.pagination.total,1);
+      assert.equal((await api('/calling/orders?search=TEST-8&calling_status=Call%20Back',caller)).body.pagination.total,0);
+      assert.equal((await api('/orders/8/status',3,'PATCH',{status_id:4})).status,200);
+      assert.equal((await api('/calling/orders?search=TEST-8',caller)).body.pagination.total,0);
+      assert.equal((await db.query('SELECT COUNT(*) n FROM order_calling_history WHERE order_id=8'))[0][0].n,2);
+      assert.deepEqual((await db.query('SELECT assigned_employee_id,production_progress FROM orders WHERE id=8'))[0][0],before);
+    });
+    await t.test('case and whitespace variants, inactive historical rows and Sent exclusion',async()=>{
+      await db.query("UPDATE order_statuses SET name=' editing send ',is_active=FALSE WHERE id=1");
+      try {
+        // No new status history: current persisted status alone determines membership.
+        await db.query('UPDATE orders SET status_id=1 WHERE id=8');
+        assert.equal((await db.query("SELECT COUNT(*) n FROM orders o JOIN order_statuses s ON s.id=o.status_id WHERE o.id=8 AND BINARY s.name IN ('Editing Send','Correction Send')"))[0][0].n,0);
+        const list=await api('/calling/orders?production_status=Editing%20Send&search=TEST-8',caller);
+        assert.equal(list.body.pagination.total,1);assert.equal(list.body.orders[0].production_status,'Editing Send');
+        assert.equal((await api('/calling/orders/8/status',caller,'PATCH',body('Confirmed',2))).status,200);
+        assert.equal((await api('/calling/orders/8/history',caller)).status,200);
+        assert.equal((await api('/orders/8/status',3,'PATCH',{status_id:1})).status,403);
+        await db.query('UPDATE orders SET status_id=6 WHERE id=8');
+        assert.equal((await api('/calling/orders?search=TEST-8',caller)).body.pagination.total,0);
+        assert.equal((await api('/calling/orders?production_status=Editing%20Sent',caller)).status,400);
+      } finally {await db.query("UPDATE order_statuses SET name='Editing Send',is_active=TRUE WHERE id=1");}
+      await db.query("UPDATE order_statuses SET name='CORRECTION SEND' WHERE id=2");
+      try {assert.ok((await api('/calling/orders?production_status=Correction%20Send',caller)).body.orders.every(o=>o.production_status==='Correction Send'));}
+      finally {await db.query("UPDATE order_statuses SET name='Correction Send' WHERE id=2");}
+    });
   } finally {
     if(server) await new Promise(resolve=>server.close(resolve));
     if(pool) await pool.end();
