@@ -24,7 +24,7 @@ test('Calling release: real MySQL migration, transactions, permissions and order
     await db.query("INSERT INTO employees (role_id,name,email,password_hash) VALUES (1,'Owner','owner@test.invalid','unused'),(2,'Co Admin','co@test.invalid','unused'),(3,'Designer','design@test.invalid','unused')");
     await db.query("INSERT INTO customers (name,phone) VALUES ('Test Customer','0000000000')");
     await db.query("INSERT INTO products (name) VALUES ('Test Product')");
-    await db.query("INSERT INTO order_statuses (name) VALUES ('Editing Send'),('Correction Send'),('Correction'),('Editing Done'),('Correction Done'),('Editing Sent')");
+    await db.query("INSERT INTO order_statuses (name) VALUES ('Editing Send'),('Correction Send'),('Correction'),('Editing Done'),('Correction Done'),('Save')");
     for (let id = 1; id <= 10; id++) {
       const status = id <= 6 ? (id % 2 ? 1 : 2) : id - 4;
       await db.execute(`INSERT INTO orders (id,order_number,customer_id,product_id,status_id,needed_date,created_by,assigned_employee_id,assigned_co_admin_id,created_at) VALUES (?, ?,1,1,?,'2026-01-01',1,3,2,?)`, [id, `TEST-${id}`, status, `2026-01-${String(id).padStart(2,'0')} 00:00:00`]);
@@ -201,7 +201,7 @@ test('Calling release: real MySQL migration, transactions, permissions and order
       assert.equal((await db.query('SELECT COUNT(*) n FROM order_calling_history WHERE order_id=8'))[0][0].n,2);
       assert.deepEqual((await db.query('SELECT assigned_employee_id,production_progress FROM orders WHERE id=8'))[0][0],before);
     });
-    await t.test('case and whitespace variants, inactive historical rows and Sent exclusion',async()=>{
+    await t.test('case and whitespace variants, inactive historical rows and non-send exclusion',async()=>{
       await db.query("UPDATE order_statuses SET name=' editing send ',is_active=FALSE WHERE id=1");
       try {
         // No new status history: current persisted status alone determines membership.

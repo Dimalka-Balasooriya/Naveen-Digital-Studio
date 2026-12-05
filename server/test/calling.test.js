@@ -40,9 +40,9 @@ function fakeDatabase() {
 
 test('queue uses exact eligible names, deletion guards, bounded pagination and separate status', () => {
   const spec = queueQuery({ page: '2', limit: '25', production_status: 'Correction Send', calling_status: 'Call Back' });
-  assert.deepEqual(spec.params, ['Correction Send', 'Call Back']);
-  assert.match(spec.sql, /BINARY LOWER\(TRIM\(s.name\)\) IN \('editing send','correction send'\)/);
-  assert.match(spec.sql, /BINARY LOWER\(TRIM\(s.name\)\) = LOWER\(\?\)/); assert.match(spec.sql, /LIMIT 25 OFFSET 25/);
+  assert.deepEqual(spec.params, ['Correction Send', 'Correction Send', 'Call Back']);
+  assert.match(spec.sql, /BINARY LOWER\(TRIM\(s.name\)\) IN \('editing send','editing sent','correction send'\)/);
+  assert.match(spec.sql, /BINARY LOWER\(TRIM\(s.name\)\) IN \(LOWER\(\?\), LOWER\(\?\)\)/); assert.match(spec.sql, /LIMIT 25 OFFSET 25/);
   assert.match(spec.sql, /o.deleted_at IS NULL/); assert.match(spec.sql, /archived_from_active_list/);
   assert.match(spec.sql, /MAX\(h.changed_at\)/); assert.match(spec.sql, /h.to_status_id=o.status_id/);
   assert.match(spec.sql, /eligible_since ASC, o.id ASC/);
@@ -58,7 +58,7 @@ test('calling priority groups are correct', () => {
 test('search trims input and parameterizes literal substrings in both count and page queries', () => {
   const search = "O'Brien_%";
   const spec = queueQuery({ search: `  ${search}  `, production_status: 'Editing Send', page: 2, limit: 2 });
-  assert.deepEqual(spec.params, ['Editing Send', search, search, search]);
+  assert.deepEqual(spec.params, ['Editing Send', 'Editing Sent', search, search, search]);
   for (const sql of [spec.sql, spec.countSql]) {
     assert.ok(!sql.includes(search));
     assert.match(sql, /LOWER\(o.order_number\)/);
@@ -146,7 +146,7 @@ test('history failure rolls back status, version and request, permitting a safe 
 });
 test('updates recheck eligibility and reject archived/deleted/noneligible orders', async () => {
   for (const patch of [{ production_status: 'Editing' }, { production_status: 'Correction' }, { production_status: 'Correction Done' },
-    { production_status: 'Editing Done' }, { production_status: 'Editing Sent' }, { is_deleted: 1 }, { deleted_at: '2026-01-01' }, { archived_from_active_list: 1 }]) {
+    { production_status: 'Editing Done' }, { production_status: 'Editing Submitted' }, { is_deleted: 1 }, { deleted_at: '2026-01-01' }, { archived_from_active_list: 1 }]) {
     const db = fakeDatabase(); Object.assign(db.order, patch); await assert.rejects(db.update(input()), /no longer eligible/); assert.equal(db.history.length, 0);
   }
   const db = fakeDatabase(); db.order.production_status = 'Correction Send'; await db.update(input()); assert.equal(db.history.length, 1);
@@ -264,8 +264,8 @@ test('authenticated calling agent cannot use broad legacy APIs, but existing rol
   } finally { pool.execute = original; if (secret === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = secret; await pool.end(); }
 });
 
-test('case/space variants accepted consistently for calling saves, Sent remains excluded', async () => {
-  for (const name of ['editing send', ' Editing Send ', 'CORRECTION SEND']) {
+test('case/space variants accepted consistently for calling saves, legacy Sent is supported', async () => {
+  for (const name of ['editing send', ' Editing Send ', 'Editing Sent', ' editing sent ', 'CORRECTION SEND']) {
     const db = fakeDatabase(); db.order.production_status = name;
     assert.equal((await db.update(input())).calling_status, 'No Answer');
   }

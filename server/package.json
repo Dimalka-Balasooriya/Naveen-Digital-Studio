@@ -5,6 +5,7 @@
   "type": "module",
   "main": "src/server.js",
   "scripts": {
+    "test:calling:production-alias": "node --test test/calling-production-alias.test.js",
     "test:designer-performance": "node --test test/designer-performance.test.js",
     "test:designer-performance:integration": "node --test test/designer-performance-integration.test.js",
     "test:corrections": "node --test test/corrections.test.js",

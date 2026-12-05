@@ -10,7 +10,7 @@ Eligibility already joined CURRENT orders.status_id to order_statuses. History s
 
 ## Implementation
 
-List, production filter, agent history access and save use consistent case/space normalization. Only Editing Send and Correction Send qualify. Editing Sent, Editing Done, Correction Done and Correction remain excluded. IDs are not hard-coded. No status records are renamed or created. Existing orders referencing inactive send rows remain eligible; active flags still restrict selecting new production transitions through existing permissions.
+List, production filter, agent history access and save use consistent case/space normalization. Editing Send and its legacy Editing Sent name both qualify under the single Editing Send filter. Correction Send remains separate. Editing Done, Correction Done and Correction remain excluded. The raw persisted name is also returned as production_status_raw for diagnostics. IDs are not hard-coded. No status records are renamed or created. Existing orders referencing inactive send rows remain eligible; active flags still restrict selecting new production transitions through existing permissions.
 
 Visible dashboards poll five seconds after the previous GET finishes. Returning from a hidden tab refreshes immediately; hidden tabs do not poll. GETs have a ten-second timeout and recover automatically. One logical request runs at a time. Filters/search abort obsolete requests; search remains debounced 300ms and filter changes reset page one. Empty final pages clamp to the last page. Cards are keyed/deduplicated by ID. Count and page share a consistent read-only transaction and no-store responses.
 
@@ -22,7 +22,7 @@ Drafts (selection, notes, base version and retry ID) live separately from refres
 
 ## Migration and deployment requirements
 
-No new migration or automatic status-data correction is required. Existing Calling Agent tables and seventh-status migration remain prerequisites. Editing Sent must not be silently renamed or mapped. If live orders were assigned that status incorrectly, any correction is a separate business/data decision requiring review; none was executed.
+No new migration or automatic status-data correction is required. Existing Calling Agent tables and seventh-status migration remain prerequisites. The later operator audit confirmed orders were persisted under legacy Editing Sent. It is now an explicit calling-only alias, not a database rename or production-workflow change. Do not merge, rename or migrate status rows or existing orders.
 
 After separate approval, deploy both API and frontend, restart the API, verify the current bundle and exercise send transitions in two sessions. No new environment variables, credentials, WebSockets or paid service. Polling is near-real-time, not a strict five-second delivery guarantee; latency, hidden tabs, saves and failures delay synchronization. Monitor load (roughly up to 12 queue requests/minute per visible idle dashboard) against a realistic dataset.
 
@@ -47,12 +47,28 @@ Compare a missing order's current status_id/name, deleted/archive flags and GET 
 - server/src/routes/calling.routes.js
 - server/test/calling.test.js
 - server/test/calling-release-regression.test.js
+- server/test/calling-production-alias.test.js
+- server/package.json
 - docs/CALLING-QUEUE-SYNC.md
 
 ## Validation
 
-56 unit/render tests passed across Calling Agent, live polling/drafts, Call Now, Correction, production-status and designer performance. 15 Calling MySQL/HTTP integration tests passed (including suite parent). Tests reproduce the original query mismatch and cover Design Team transitions, removal, case/space/inactive rows, Sent exclusion, historical orders, priority, search/filters/pages/counts, sequential/idempotent saves, preserved assignment/progress, hidden-tab behavior, stale requests, failed polls, draft retention and actual card rendering against refreshed props.
+56 unit/render tests passed across Calling Agent, live polling/drafts, Call Now, Correction, production-status and designer performance. 15 Calling MySQL/HTTP integration tests passed (including suite parent). Tests reproduce the original query mismatch and cover Design Team transitions, removal, case/space/inactive rows, non-send exclusion, historical orders, priority, search/filters/pages/counts, sequential/idempotent saves, preserved assignment/progress, hidden-tab behavior, stale requests, failed polls, draft retention and actual card rendering against refreshed props.
 
 Integration tests explicitly target a disposable 127.0.0.1 MySQL port (53317) and create/drop their own synthetic database, never production. No customer, assignment, commission, production workflow or Fardar source was modified. No commit, push or deployment was performed.
 
 Backend build, changed-module syntax checks and git diff --check passed. The standard frontend CLI encountered the existing Windows esbuild config-loader directory-permission error. The final frontend source built successfully through Vite with the same imported config and configFile:false, without an application configuration change. Existing Browserslist age and large-bundle warnings remain. No interactive-browser or live-production validation is claimed. The disposable MySQL instance started for this task was stopped after testing.
+
+## Follow-up: production Editing Sent alias
+
+The operator supplied ID 13 = editing send (0 orders), ID 22 = Editing Sent (1468 total / 1455 active), and ID 23 = Correction Send (1951 total / 1945 active). These are supplied production audit results, not a database inspection by this implementation. The earlier exclusion of Editing Sent therefore omitted the populated legacy editing-send stage; normalization and polling alone could not fix that.
+
+Repository evidence: the original default-status migration puts editing sent immediately after editing done (sort order 4), and the default status list still uses Editing Sent with the cyan color. The newer designAllowedStatuses list introduced Editing Send in that same position/color. No separate business action or downstream processing for Sent versus Send was found. This supports treating the two names as one calling stage while preserving both production IDs.
+
+Exact local Design Team flow: the option value is status.id; updateStatus submits Number(statusId); the backend UPDATE stores that ID unchanged. The current designer allowlist accepts editing send (ID 13 with the supplied fixture) and does not offer/accept Editing Sent (ID 22). A real HTTP regression confirms selecting ID 13 persists 13. There is NO hidden conversion to 22 in this isolated version. Existing admin/legacy clients can persist 22. Which deployed client/version originally wrote the production ID-22 orders cannot be established from order counts alone. The current production write flow and designer permissions are deliberately unchanged.
+
+Both aliases now share list/filter/save/history eligibility; name-based matching avoids hard-coded IDs. The existing Editing Send API filter groups both names, while Editing Sent is not a new filter option. Five-second polling, request IDs, calling priorities, newest-current-transition ordering, deleted/archive guards, drafts and existing Correction Send behavior are unchanged. Status IDs and names, assignments, customers, commissions, progress and prior calling history are not rewritten.
+
+The dedicated test uses synthetic IDs 13/22/23 on disposable local MySQL, checks the exact local designer-write behavior, both aliases under one filter, search/pagination, all seven calling statuses and notes, request replay, raw names, priority ordering, live transitions, removal, history access, role protection and unchanged order/status/assignment/commission/customer snapshots during calling operations. Run `npm run test:calling:production-alias --prefix server` with the same CALLING_TEST_MYSQL/CALLING_TEST_PORT opt-in as the existing integration suite. No new migration or data correction is required.
+
+Follow-up validation: 56 unit/render tests passed; the existing Calling integration suite passed 15 tests and the new production-alias suite passed 6 tests (counts include suite parents). The new suite initially exposed an early test import initializing the pool before local settings; the import was moved after guarded disposable configuration and the full alias suite passed. No inherited DB_HOST/DB_PORT or root .env was present, so that failed initialization targeted the driver localhost default and was denied, not production. Backend build/syntax and diff checks passed. Frontend build passed via the same programmatic Vite fallback after the standard Windows config-loader restriction. No frontend source or production status-update code changed.

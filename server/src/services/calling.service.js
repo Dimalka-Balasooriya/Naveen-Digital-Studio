@@ -3,8 +3,10 @@ import { z } from 'zod';
 
 export const CALLING_STATUSES = ['Not Called', 'No Answer', 'Call Back', 'Confirmed', 'Wrong Number', 'Completed', 'Correction (Call Agent)'];
 export const ELIGIBLE_STATUSES = ['Editing Send', 'Correction Send'];
-// Match production validation without aliasing the distinct Editing Sent status.
-export const canonicalCallingProductionStatus = value => ELIGIBLE_STATUSES.find(name => name.toLowerCase() === String(value || '').trim().toLowerCase()) || null;
+// Legacy default workflow persisted Editing Sent; newer designer flows use Editing Send.
+// This is a calling-only alias. Never rewrite production IDs or status names.
+const productionAliases = { 'editing send': 'Editing Send', 'editing sent': 'Editing Send', 'correction send': 'Correction Send' };
+export const canonicalCallingProductionStatus = value => (Object.hasOwn(productionAliases, String(value || '').trim().toLowerCase()) ? productionAliases[String(value || '').trim().toLowerCase()] : null);
 const normalizedStatusSql = 'BINARY LOWER(TRIM(s.name))';
 export const callingUpdateSchema = z.object({
   status: z.enum(CALLING_STATUSES), notes: z.string().trim().max(2000).default(''),
@@ -19,13 +21,13 @@ export const listSchema = z.object({
 });
 export function callingError(message, status) { return Object.assign(new Error(message), { status }); }
 export function callingPriority(status) { return status === 'Not Called' ? 0 : status === 'Call Back' ? 1 : status === 'No Answer' ? 2 : 3; }
-export const eligibleWhere = `${normalizedStatusSql} IN ('editing send','correction send')
+export const eligibleWhere = `${normalizedStatusSql} IN ('editing send','editing sent','correction send')
   AND COALESCE(o.is_deleted, FALSE)=FALSE AND o.deleted_at IS NULL
   AND COALESCE(o.archived_from_active_list, FALSE)=FALSE`;
 export function queueQuery(input) {
   const { page, limit, production_status, calling_status, search } = listSchema.parse(input);
   const filters = [eligibleWhere], params = [];
-  if (production_status) { filters.push(`${normalizedStatusSql} = LOWER(?)`); params.push(production_status); }
+  if (production_status) { filters.push(`${normalizedStatusSql} IN (LOWER(?), LOWER(?))`); params.push(production_status, production_status === 'Editing Send' ? 'Editing Sent' : 'Correction Send'); }
   if (calling_status) { filters.push("COALESCE(cs.calling_status, 'Not Called') = ?"); params.push(calling_status); }
   if (search) {
     // Literal substring search: %, _ and quotes are data, never SQL/wildcards.
@@ -39,7 +41,7 @@ export function queueQuery(input) {
     LEFT JOIN order_calling_state cs ON cs.order_id=o.id WHERE ${filters.join(' AND ')}`;
   return { page, limit, params, countSql: `SELECT COUNT(*) AS total ${from}`,
     sql: `SELECT o.id, o.order_number, c.name AS customer_name, c.phone AS customer_phone,
-      o.recipient_contact_number, CASE ${normalizedStatusSql} WHEN 'editing send' THEN 'Editing Send' ELSE 'Correction Send' END AS production_status,
+      o.recipient_contact_number, s.name AS production_status_raw, CASE WHEN ${normalizedStatusSql} IN ('editing send','editing sent') THEN 'Editing Send' ELSE 'Correction Send' END AS production_status,
       COALESCE(cs.calling_status, 'Not Called') AS calling_status, COALESCE(cs.version, 0) AS calling_version,
       (SELECT MAX(h.changed_at) FROM order_status_history h
         WHERE h.order_id=o.id AND h.to_status_id=o.status_id
